@@ -2,170 +2,11 @@ import dbInsert from './mongoDb/dbInsert.js';
 import dbInsertSignUp from './mongoDb/dbInsertSignUp.js';
 import dbFind from './mongoDb/dbFind.js';
 import { generateStoreId, getStoreIdReplaceList } from './functions/generateStoreId.js';
-import { generateWasReward } from './functions/generateWasReward.js';
+import { generateWasReward } from './functions/generateWasReward.js'; // may not need if below works
+import { getStoreWasRewards } from "./functions/getWasRewards.js"; 
+import { getSubCatWasRewards } from './functions/getSubCatWasRewards.js';
 import { logMemoryUsage } from './functions/logMemoryUsage.js';
-
-export async function getCashrewards(req, res) {
-  logMemoryUsage('getCashrewards:start');
-  const response = await fetch("https://api-prod.cashrewards.com.au/api/v1/merchants/all-stores?limit=3000&offset=0");
-  const storeResponse = await response.json();
-  const storeData = storeResponse.Data;
-  
-  const stores = [];
-
-  const storeIdReplaceList = await getStoreIdReplaceList();
-
-  for (let store of storeData) {
-
-    if (store.Online) {
-
-        const programUrl = `https://www.cashrewards.com.au/store/${store.HyphenatedString}`;
-        const storeName = store.Name;
-        const storeId = generateStoreId(storeName, storeIdReplaceList);
-        const isBonusPointsOnly = store.CommissionString.includes("$");
-        const isUpTo = store.CommissionString.includes("Up to")
-        const reward = store.ClientCommission;
-
-        
-        const storeObject = {
-            program: 'cashrewards',
-            programUrl,
-            storeName,
-            storeId,
-            reward,
-            rewardType: 'cashback',
-            isBonusPointsOnly,
-            isUpTo
-        }
-
-        stores.push(storeObject);
-
-    }
-  }
-
-  const boostedResponse = await fetch("https://www.cashrewards.com.au/api/offers/v1/Offers?clientId=1000000&includeAds=true");
-  const boostedStoreResponse = await boostedResponse.json();
-  const boostedStoreData = boostedStoreResponse.data;
-
-  const boostedStores = boostedStoreData.map((store) => {
-
-    const storeName = store.merchant.name;
-    const storeId = generateStoreId(storeName, storeIdReplaceList);
-    const wasReward = Number(store.wasRate && store.wasRate?.match(/\d+\.?\d?/g)[0]);
-
-    const endDate = new Date(store.endDateTime).getTime();
-    const now = new Date().getTime();
-    const isBonus = now < endDate && ((endDate - now) < 2764800000); // End date less than 32 days
-
-    const boostedObject = {
-      storeName,
-      storeId,
-      isBonus
-    }
-
-    if (wasReward) {
-
-        const wasRewardText = store.wasRate.toLowerCase();
-        const wasRewardIsUpTo = wasRewardText.includes("up to");
-        const wasRewardIsBonusPointsOnly = wasRewardText.includes("$");
-
-        boostedObject.wasReward = wasReward;
-        boostedObject.wasRewardIsUpTo = wasRewardIsUpTo;
-        boostedObject.wasRewardIsBonusPointsOnly = wasRewardIsBonusPointsOnly;
-
-    }
-     
-    if (isBonus) {
-        return boostedObject;
-    }
-  }).filter(store => store);
-
-  for (let boostedStore of boostedStores) {
-
-    const storeIndex = stores.findIndex((store) => {
-      return store.storeId === boostedStore.storeId;
-    });
-
-    if (boostedStore.wasReward) {
-      stores[storeIndex].wasReward = boostedStore.wasReward;
-      stores[storeIndex].wasRewardIsUpTo = boostedStore.wasRewardIsUpTo;
-      stores[storeIndex].wasRewardIsBonusPointsOnly = boostedStore.wasRewardIsBonusPointsOnly;   
-      stores[storeIndex].wasRewardDiff = parseFloat((((stores[storeIndex].reward - boostedStore.wasReward) / wasReward) * 100).toFixed(2));
-    }
-    stores[storeIndex].isBonus = boostedStore.isBonus;   
-  } 
-
-
-  // Get Categories
-
-  const catMap = [
-    { catId: "marketplaces", catName: "Marketplaces", platformCat: 540 },
-    { catId: "travel-experiences", catName: "Travel & Experiences", platformCat: 542 },
-    { catId: "travel-experiences", catName: "Travel & Experiences", platformCat: 530 },
-    { catId: "home-kids", catName: "Home & Kids", platformCat: 537 },
-    { catId: "home-kids", catName: "Home & Kids", platformCat: 531 },
-    { catId: "services", catName: "Services", platformCat: 545 },
-    { catId: "services", catName: "Services", platformCat: 534 },
-    { catId: "fashion", catName: "Fashion", platformCat: 535 },
-    { catId: "health-beauty-outdoors", catName: "Health, Beauty & Outdoors", platformCat: 536 },
-    { catId: "health-beauty-outdoors", catName: "Health, Beauty & Outdoors", platformCat: 541 },
-    { catId: "health-beauty-outdoors", catName: "Health, Beauty & Outdoors", platformCat: 544 },
-    { catId: "technology", catName: "Technology", platformCat: 540 },
-    { catId: "pets", catName: "Pets", platformCat: 538 },
-    { catId: "food-drink", catName: "Food & Drink", platformCat: 539 },
-    { catId: "food-drink", catName: "Food & Drink", platformCat: 529 },
-    { catId: "gifts", catName: "Gifts", platformCat: 651 }
-  ]
-  
-  const storesByCat = [];
-
-  for (let cat of catMap) {
-
-      const response = await fetch(`https://www.cashrewards.com.au/api/offers/v1/Merchants?clientId=1000000&ismobile=false&isInstore=false&categoryId=${cat.platformCat}&pageNumber=1&pageSize=2000&sort=alphabetical_asc`);
-      const storeResponse = await response.json();
-      const storeData = storeResponse.data;
-
-    for (let store of storeData) {
-        
-      const storeName = store.name;
-      const storeId = generateStoreId(storeName, storeIdReplaceList);
-  
-        const storeObject = {
-            storeId,
-            categories: [{ catId: cat.catId, catName: cat.catName }]
-        }
-
-        const storeInArray = storesByCat.find(store => store.storeId === storeId);
-
-        if (storeInArray) {
-          if (!storeInArray.categories?.find(category => category.catId === cat.catId)) {
-            storeInArray.categories.push({ catId: cat.catId, catName: cat.catName });
-          }
-        } else {
-          storesByCat.push(storeObject);
-        }
-    }
-  }
-
-  for (let storeByCat of storesByCat) {
-
-      const storeIndex = stores.findIndex((store) => {
-        return store.storeId === storeByCat.storeId;
-      });
-      
-      if (stores[storeIndex]) {
-        stores[storeIndex].categories = storeByCat?.categories
-      } 
-  }
-
-  // Add to DB
-
-  dbInsert("pointassistant-main", "stores", "cashrewards", stores);
-
-  res.send('Done');
-  logMemoryUsage('getCashrewards:complete');
-
-}
+import { addSubCats } from './functions/addSubCats.js';
 
 export async function getCashbackAustralia(req, res) {
   logMemoryUsage('getCashbackAustralia:start');
@@ -176,13 +17,7 @@ export async function getCashbackAustralia(req, res) {
   const stores = [];
 
   const storeIdReplaceList = await getStoreIdReplaceList();
-
-  const allExistingStores = await dbFind(
-    "pointassistant-main", 
-    "storeOffers", 
-    {"offers.program" : "cashbackaustralia"}, 
-    {'storeId':1, 'offerHistory':1,}
-  );
+  const wasRewardsMap = await getStoreWasRewards("pointassistant-main", "storeOffers", "cashbackaustralia");
 
   for (let store of storeData) {
 
@@ -193,8 +28,7 @@ export async function getCashbackAustralia(req, res) {
         const isUpTo = store.rate_type === "upto"
         const reward = parseFloat(store.cashback);
 
-        const offerHistory = allExistingStores.find(store => store.storeId === storeId)?.offerHistory.find(history => history.program === "cashbackaustralia").offers.map(offer => offer.reward);
-        const generatedWasReward = offerHistory && generateWasReward(offerHistory);
+        const generatedWasReward = wasRewardsMap.get(storeId);
         const wasReward = (generatedWasReward && generatedWasReward < reward) ? generatedWasReward : null;
         const wasRewardDiff = wasReward ? parseFloat((((reward - wasReward) / wasReward) * 100).toFixed(2)) : 0;
         
@@ -233,27 +67,23 @@ export async function getGrowMyMoney(req, res) {
   const storeData = storeResponse.result.filter(store => store.rawData.retailerType === "regular").filter(store => store.rawData.rewards?.length > 0).filter(store => !store.rawData.rewards[0].displayOfferShort.includes("USD")).filter(store => !store.rawData.rewards[0].displayOfferShort.toLowerCase().includes("no cashback currently offered") && parseFloat(store.rawData.rewards[0].displayOfferShort.replace("$","").replace("%","")))
   
   const stores = [];
+  const terms = [];
 
   const storeIdReplaceList = await getStoreIdReplaceList();
 
-  const allExistingStores = await dbFind(
-    "pointassistant-main", 
-    "storeOffers", 
-    {"offers.program" : "growmymoney"}, 
-    {'storeId':1, 'offerHistory':1,}
-  );
+  const wasRewardsMap = await getStoreWasRewards("pointassistant-main", "storeOffers", "growmymoney");
 
   for (let store of storeData) {
 
         const programUrl = `https://findershopping.com.au/retailers/${store.slug.current}/`;
         const storeName = store.rawData.name;
         const storeId = generateStoreId(storeName, storeIdReplaceList);
+        const logoUrl = store.rawData.logo && `https://api.growmymoney.com.au${store.rawData.logo}`;
         const isBonusPointsOnly = !store.rawData.rewards[0].displayOfferShort.includes("%");
         const reward = parseFloat(store.rawData.rewards[0].displayOfferShort.replace("$",""));
         const isBonus = store.topLeftBadge?.toLowerCase().includes("cashback boom");
 
-        const offerHistory = allExistingStores.find(store => store.storeId === storeId)?.offerHistory.find(history => history.program === "growmymoney").offers.map(offer => offer.reward);
-        const generatedWasReward = offerHistory && generateWasReward(offerHistory);
+        const generatedWasReward = wasRewardsMap.get(storeId);
         const wasReward = (generatedWasReward && generatedWasReward < reward) ? generatedWasReward : null;
         const wasRewardDiff = wasReward ? parseFloat((((reward - wasReward) / wasReward) * 100).toFixed(2)) : 0;
 
@@ -263,6 +93,7 @@ export async function getGrowMyMoney(req, res) {
             programUrl,
             storeName,
             storeId,
+            logoUrl,
             reward,
             rewardType: 'cashback',
             isBonus,
@@ -276,6 +107,52 @@ export async function getGrowMyMoney(req, res) {
         }
 
         stores.push(storeObject);
+
+        const termsObject = {
+          storeId,
+          terms: store.rawData.rewards[0].deals || ''
+        }
+        terms.push(termsObject);
+  }
+
+  const program = "growmymoney";
+
+  // 1. Fetch the subcat was-rewards map once at the start
+  const subCatWasRewardsMap = await getSubCatWasRewards("pointassistant-main", "storeOffers", program);
+
+  // 2. Query only lightweight URLs and subcat definitions (excluding full history arrays)
+  const allExistingSubCatStores = await dbFind(
+    "pointassistant-main", 
+    "storeOffers", 
+    {"offers.program" : program, 'subCats.program' : program}, 
+    {'storeId':1, 'subCats':1, 'offers.program': 1, 'offers.programUrl': 1}
+  );
+
+  for (let store of allExistingSubCatStores) {
+    const subCats = store.subCats.find(subCat => subCat.program === program);
+
+    try {
+      console.log("getting subcats for " , store.storeId);
+
+      const storeTerms = terms.find(term => term.storeId === store.storeId)?.terms.toLowerCase().split(`<br>\n\n`);
+
+      const programSubCats = storeTerms.map((term, index) => { 
+        return {
+          programSubCatName: term,
+          programReward: parseFloat(term.match(/\d+\.?\d?/g)?.[0]),
+          programRewardIsBonusPointsOnly: term.includes("$") && !term.includes("%") 
+        }
+      });
+
+      let finalOffersIndex = stores.findIndex(uniqueStore => uniqueStore.storeId === store.storeId);
+      if (finalOffersIndex >= 0) {
+        // Pass the map instead of allExistingStores
+        stores[finalOffersIndex] = addSubCats(subCatWasRewardsMap, subCats, programSubCats, stores, store);
+      }
+
+    } catch (error) {
+      console.error(`Error scraping subcategories for store ${store.storeId}:`, error);
+    }
   }
 
   // Add to DB
@@ -284,7 +161,6 @@ export async function getGrowMyMoney(req, res) {
   console.log(stores[0])
   console.log(stores[200])
   console.log(stores[700])
-
 
   await dbInsert("pointassistant-main", "stores", "growmymoney", stores);
 
@@ -299,61 +175,74 @@ export async function getPassport(req, res) {
   const stores = [];
 
   const storeIdReplaceList = await getStoreIdReplaceList();
+  const wasRewardsMap = await getStoreWasRewards("pointassistant-main", "storeOffers", "passport");
 
-  const allExistingStores = await dbFind(
-    "pointassistant-main", 
-    "storeOffers", 
-    {"offers.program" : "passport"}, 
-    {'storeId':1, 'offerHistory':1,}
-  );
+  const firstResponse = await fetch(`https://rzskiaobtycjgjtzlepb.supabase.co/functions/v1/merchants?page_size=100&page=1&sort_by=merchant_name&sort_order=asc&country_code=AU`);
+  const firstData = await firstResponse.json();
+  let allStoreData = [...firstData.data];
 
-  for (let page = 1; page <= 20; page++) {
+  const totalPages = Math.min(20, firstData.meta.pagination.page_count);
 
-    const response = await fetch(`https://rzskiaobtycjgjtzlepb.supabase.co/functions/v1/merchants?page_size=100&page=${page}&sort_by=merchant_name&sort_order=asc&country_code=AU`);
-    const responseStores = await response.json();
-    const storeData = responseStores.data;
-
-    for (let store of storeData) {
-
-      const programUrl = `https://www.passport.travel/shopping/merchants/${store.slug}`;
-      const storeName = store.name;
-      const storeId = generateStoreId(storeName, storeIdReplaceList);
-      const isBonusPointsOnly = store.reward_type === "Fixed";
-      const reward = store.reward;
-
-      const offerHistory = allExistingStores.find(store => store.storeId === storeId)?.offerHistory.find(history => history.program === "passport").offers.map(offer => offer.reward);
-      const generatedWasReward = offerHistory && generateWasReward(offerHistory);
-      const wasReward = (generatedWasReward && generatedWasReward < reward) ? generatedWasReward : null;
-      const wasRewardDiff = wasReward ? parseFloat((((reward - wasReward) / wasReward) * 100).toFixed(2)) : 0;
-      
-      const storeObject = {
-          program: 'passport',
-          programUrl,
-          storeName,
-          storeId,
-          reward,
-          rewardType: 'points',
-          isBonusPointsOnly,
-          isUpTo: true,
-          ...(wasReward && {wasReward}),
-          ...(wasReward && {isBonus: true}),
-          ...(wasReward && {wasRewardIsUpTo: true}),
-          ...(wasReward && {wasRewardIsBonusPointsOnly: isBonusPointsOnly}),
-          ...(wasRewardDiff && {wasRewardDiff})
-      }
-
-      stores.push(storeObject);
-
-    }
-
-    if (page === responseStores.meta.pagination.page_count) {
-      console.log("page limit reached");
-      break;
-    }
+  const fetchPromises = [];
+  for (let page = 2; page <= totalPages; page++) {
+    fetchPromises.push(
+      fetch(`https://rzskiaobtycjgjtzlepb.supabase.co/functions/v1/merchants?page_size=100&page=${page}&sort_by=merchant_name&sort_order=asc&country_code=AU`)
+        .then(res => res.json())
+        .then(json => json.data)
+    );
   }
 
-  // Add to DB
+  const remainingPagesData = await Promise.all(fetchPromises);
+  allStoreData = allStoreData.concat(...remainingPagesData);
 
+  // for (let page = 1; page <= 20; page++) {
+
+    // const response = await fetch(`https://rzskiaobtycjgjtzlepb.supabase.co/functions/v1/merchants?page_size=100&page=${page}&sort_by=merchant_name&sort_order=asc&country_code=AU`);
+    // const responseStores = await response.json();
+    // const storeData = responseStores.data;
+
+  //   if (page === responseStores.meta.pagination.page_count) {
+  //     console.log("page limit reached");
+  //     break;
+  //   }
+  // }
+
+  for (let store of allStoreData) {
+
+    const programUrl = `https://www.passport.travel/shopping/merchants/${store.slug}`;
+    const storeName = store.name;
+    const storeId = generateStoreId(storeName, storeIdReplaceList);
+    const isBonusPointsOnly = store.reward_type === "Fixed";
+    const reward = store.reward;
+
+    const generatedWasReward = wasRewardsMap.get(storeId);
+    const wasReward = (generatedWasReward && generatedWasReward < reward) ? generatedWasReward : null;
+    const wasRewardDiff = wasReward ? parseFloat((((reward - wasReward) / wasReward) * 100).toFixed(2)) : 0;
+    
+    const storeObject = {
+        program: 'passport',
+        programUrl,
+        storeName,
+        storeId,
+        reward,
+        rewardType: 'points',
+        isBonusPointsOnly,
+        isUpTo: true,
+        ...(wasReward && {wasReward}),
+        ...(wasReward && {isBonus: true}),
+        ...(wasReward && {wasRewardIsUpTo: true}),
+        ...(wasReward && {wasRewardIsBonusPointsOnly: isBonusPointsOnly}),
+        ...(wasRewardDiff && {wasRewardDiff})
+    }
+
+    stores.push(storeObject);
+
+  }
+
+  console.log("Number of stores scraped:", stores.length);
+
+
+  // Add to DB
   await dbInsert("pointassistant-main", "stores", "passport", stores);
 
   res.send('Done');
@@ -392,13 +281,6 @@ export async function getQantas(req, res) {
   const stores = [];
 
   const storeIdReplaceList = await getStoreIdReplaceList();
-
-  const allExistingStores = await dbFind(
-    "pointassistant-main", 
-    "storeOffers", 
-    {"offers.program" : "qantas"}, 
-    {'storeId':1, 'offerHistory':1,}
-  );
 
   for (let offer of activeOffers) {
 
@@ -459,13 +341,7 @@ export async function getKick(req, res) {
   const stores = [];
 
   const storeIdReplaceList = await getStoreIdReplaceList();
-
-  const allExistingStores = await dbFind(
-    "pointassistant-main", 
-    "storeOffers", 
-    {"offers.program" : "kick"}, 
-    {'storeId':1, 'offerHistory':1,}
-  );
+  const wasRewardsMap = await getStoreWasRewards("pointassistant-main", "storeOffers", "kick");
 
   const fetchAllRecords = async () => {
     let storeData = [];
@@ -476,7 +352,7 @@ export async function getKick(req, res) {
     const baseUrl = 'https://kickpay.co/api/external/rewardist/stores';
 
     try {
-      while (hasMore && offset <201) {
+      while (hasMore) {
         const url = `${baseUrl}?limit=${limit}&offset=${offset}`;
         
         const response = await fetch(url, {
@@ -515,17 +391,21 @@ export async function getKick(req, res) {
 
     for (let store of storeData) {
 
+      if (store.merchantName.toLowerCase().includes("bing")) {
+        console.log("JBL: ", store)
+      }
+
       const programUrl = store.storePageUrl; 
       const storeName = store.merchantName;
       const storeId = generateStoreId(storeName, storeIdReplaceList);
       const logoUrl = store.logoUrl;
       const isBonusPointsOnly = store.rate.type !== "percentage";
-      const reward = store.rate.value || 0;
+      const reward = isBonusPointsOnly ? store.rate.value / 100 : store.rate.value || 0;
       const isUpTo = store.display?.toLowerCase().includes("up to") || false;
 
-      const offerHistory = allExistingStores.find(store => store.storeId === storeId)?.offerHistory.find(history => history.program === "kick").offers.map(offer => offer.reward);
-      const generatedWasReward = offerHistory && generateWasReward(offerHistory);
-      const wasReward = generatedWasReward // No wasReward data in API
+      const generatedWasReward = wasRewardsMap.get(storeId);
+      // 10% threshold check for wasReward 
+      const wasReward = (generatedWasReward && generatedWasReward < (reward - (reward * 0.1))) ? generatedWasReward : null;
       const wasRewardDiff = wasReward ? parseFloat((((reward - wasReward) / wasReward) * 100).toFixed(2)) : 0;
       
       const storeObject = {
@@ -547,10 +427,16 @@ export async function getKick(req, res) {
 
       stores.push(storeObject);
 
+      if (storeName === "Cotton On") {
+        console.log("Cotton On: ", store)
+      }
+
     }
 
+    console.log("Number of stores scraped:", stores.length);
+    
     // Add to DB
-    await dbInsert("pointassistant-main", "stores", "kick", stores);
+   await dbInsert("pointassistant-main", "stores", "kick", stores);
 
     res.send('Done');
     logMemoryUsage('getKick:complete');
